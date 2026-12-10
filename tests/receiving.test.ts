@@ -12,7 +12,7 @@ test("one-byte archive and wider replay preserve eligibility, slots and actual b
   const frozen = await issue({ ...data.inputs, width: 1 }, 35, archive);
   assert.deepEqual(frozen.report.checked.map(row => row.state), ["ready", "ready"]);
   assert.deepEqual(frozen.report.checked[0].crates, [
-    { crate: "BoxN", total: 1000, inspection: { state: "confirmed", witness: ["NorthAccepted"] } },
+    { crate: "BoxN", total: 1000, scope: "book", inspection: { state: "confirmed", witness: ["NorthAccepted"] } },
   ]);
   assert.deepEqual(frozen.report.schedule.map(row => row.attempts.map(item => item.status)), [
     ["wrong_destination", "mass", "scheduled"], ["occupied", "scheduled"],

@@ -21,14 +21,14 @@ const digest = (value: unknown) => hash(canonical(value));
 
 export async function preview(input: Inputs, cutoff: number) {
   natural(cutoff, "report minute");
-  const [catalogInput, receiptInput, planInput, source] = await Promise.all([
+  const [catalogInput, receiptInput, planInput, intake] = await Promise.all([
     readJson(input.catalog), readJson(input.receipts), readJson(input.plan), collectBooks(input.inventory, input.width),
   ]);
   const scope = catalog(catalogInput);
-  const findings = inspect(scope, source.books, new ReceiptIndex(receipts(receiptInput), cutoff), cutoff, source.faults);
+  const findings = inspect(scope, intake.books, new ReceiptIndex(receipts(receiptInput), cutoff), cutoff, intake.faults, intake.fragments);
   return { format: "loan-handoff/1", edition: scope.edition, cutoff,
     inputs: { catalog: digest(catalogInput), receipts: digest(receiptInput), plan: digest(planInput) },
-    streams: source.stamps, ...findings, schedule: receivingPlan(planInput, scope, findings.checked, cutoff) };
+    streams: intake.stamps, ...findings, schedule: receivingPlan(planInput, scope, findings.checked, cutoff) };
 }
 
 type Report = Awaited<ReturnType<typeof preview>>;
@@ -64,9 +64,10 @@ export async function archived(file: string): Promise<Envelope> {
   const value = fields(await readJson(file), ["report", "checksum"], "archived envelope");
   const checksum = sha(value.checksum, "report checksum");
   const report = fields(value.report, ["format", "edition", "cutoff", "inputs", "streams", "checked",
-    "other", "faults", "schedule"], "archived report");
+    "other", "otherFragments", "faults", "schedule"], "archived report");
   if (report.format !== "loan-handoff/1" || digest(report) !== checksum ||
-      !Array.isArray(report.streams) || !Array.isArray(report.checked) || !Array.isArray(report.schedule)) {
+      !Array.isArray(report.streams) || !Array.isArray(report.checked) || !Array.isArray(report.schedule) ||
+      !Array.isArray(report.otherFragments)) {
     throw new Error("archive payload or checksum does not match");
   }
   natural(report.cutoff, "archived minute");

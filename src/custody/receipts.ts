@@ -12,7 +12,7 @@ export interface Receipt {
 }
 
 export type Decision = {
-  state: "missing" | "conflicting" | "held" | "confirmed";
+  state: "missing" | "conflicting" | "held" | "confirmed" | "crate_confirmed";
   witness: string[];
 };
 
@@ -58,7 +58,7 @@ export class ReceiptIndex {
     this.byCrate = grouping(visible, item => item.book + "/" + item.crate);
   }
 
-  check(book: string, crate: string, seal: string, museum: string, proof: string, arrived: number): Decision {
+  check(book: string, crate: string, seal: string, museum: string, proof: string, arrived: number, scope: "book" | "crate" = "book"): Decision {
     const visible = (this.byCrate.get(book + "/" + crate) ?? []).filter(item =>
       item.museum === museum && item.minute >= arrived && item.seal === seal && item.proof === proof);
     if (visible.length === 0) {
@@ -71,6 +71,9 @@ export class ReceiptIndex {
         selected.some(item => item.state !== selected[0].state)) {
       return { state: "conflicting", witness };
     }
-    return { state: selected[0].state, witness };
+    const decided = selected[0].state;
+    // A crate-only confirmation cannot be promoted into a whole-book release;
+    // it stays scoped to the independently verified salvage range.
+    return { state: scope === "crate" && decided === "confirmed" ? "crate_confirmed" : decided, witness };
   }
 }

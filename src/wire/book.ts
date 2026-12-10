@@ -37,6 +37,17 @@ export interface Book extends Header {
   proof: string;
 }
 
+/**
+ * A book whose counting page or closing digest could not be verified.
+ * The surviving piece frames stay byte-addressed so an independently sealed
+ * crate can still be confirmed; the fragment is never treated as a full book.
+ */
+export interface SalvageFragment extends Header {
+  pieces: FiledPiece[];
+  span: Span;
+  reason: string;
+}
+
 export interface IntakeFault {
   span: Span;
   reason: string;
@@ -88,6 +99,7 @@ export class BookIntake {
   private current?: Receiving;
   readonly books: Book[] = [];
   readonly faults: IntakeFault[] = [];
+  readonly fragments: SalvageFragment[] = [];
 
   receive(item: WireItem) {
     if (item.kind === "fault") {
@@ -103,7 +115,7 @@ export class BookIntake {
     }
     if (record.type === "open") {
       if (this.current) {
-        this.reject(this.current.span, "new book before prior close");
+        this.reject(this.current.span, "new book before prior close", this.current);
       }
       this.current = {
         header: record, span: item.span, pieces: [], objects: new Set(), valid: true,
@@ -116,7 +128,7 @@ export class BookIntake {
         return;
       }
       if (record.number !== current.pieces.length + 1 || current.objects.has(record.object)) {
-        this.reject(item.span, "out of order or repeated piece");
+        this.reject(item.span, "out of order or repeated piece", current);
         return;
       }
       current.pieces.push({ ...record, span: item.span, digest: item.digest });
@@ -128,15 +140,19 @@ export class BookIntake {
 
   finish() {
     if (this.current) {
-      this.reject(this.current.span, "book has no valid close");
+      this.reject(this.current.span, "book has no valid close", this.current);
       this.current = undefined;
     }
   }
 
-  private reject(span: Span, reason: string) {
+  private reject(span: Span, reason: string, salvage?: Receiving) {
     this.faults.push({ span, reason });
     if (this.current) {
       this.current.valid = false;
+    }
+    if (salvage && salvage.pieces.length > 0) {
+      this.fragments.push({ ...salvage.header, pieces: salvage.pieces,
+        span: { ...salvage.span, end: span.end }, reason });
     }
   }
 
@@ -147,7 +163,7 @@ export class BookIntake {
       this.books.push({ ...current.header, pieces: current.pieces,
         span: { ...current.span, end: span.end }, proof });
     } else {
-      this.reject(span, "book count or digest not verified");
+      this.reject(span, "book count or digest not verified", current);
     }
     this.current = undefined;
   }

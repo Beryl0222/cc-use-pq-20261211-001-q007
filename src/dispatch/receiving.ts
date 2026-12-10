@@ -101,11 +101,16 @@ export function receivingPlan(raw: unknown, catalog: Catalog, findings: Handoff[
     const record = ready.get(item.book);
     const contract = catalog.loans.get(item.book);
     const base = { request: item.id, book: item.book, attempts: [] as Attempt[] };
-    if (!record || !contract || record.state !== "ready") {
+    // Only independently confirmed crates may be received. A partial book is
+    // scheduled for those crates alone; held, late or conflicting books block
+    // the whole request and never consume a bay.
+    const accepted = record?.crates.filter(crate =>
+      crate.inspection.state === "confirmed" || crate.inspection.state === "crate_confirmed") ?? [];
+    if (!record || !contract || record.state === "not_received" || accepted.length === 0) {
       decisions.push({ ...base, state: record ? "not_ready" : "unknown_loan" });
       continue;
     }
-    const mass = record.items.reduce((sum, piece) => sum + (piece.observedMass ?? 0), 0);
+    const mass = accepted.reduce((sum, crate) => sum + crate.total, 0);
     let chosen: Placement | undefined;
     for (const placement of item.options) {
       const bay = catalog.facilities.get(placement.bay);
