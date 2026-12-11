@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { archived, issue, preview, trace, verify, type Inputs } from "./dispatch/archive.js";
+import { archived, issue, preview, trace, traceScope, verify, type Inputs } from "./dispatch/archive.js";
 import { conditionLog, saveCondition } from "./custody/condition-log.js";
 import { issueUnloading, unloading, verifyUnloading } from "./custody/unloading.js";
 import { documentLedger, reconcileLedger } from "./dispatch/ledger.js";
@@ -104,9 +104,16 @@ async function main(argv: string[]) {
     const path = resolve(take(args, "--report"));
     const sources = resolve(take(args, "--inventory"));
     const book = id(take(args, "--book"), "book");
-    const item = id(take(args, "--object"), "object");
+    const object = take(args, "--object", "");
+    const crate = take(args, "--crate", "");
     ensureEmpty(args);
-    return trace(path, sources, book, item);
+    if (crate) {
+      return traceScope(path, sources, book, id(crate, "crate"));
+    }
+    if (!object) {
+      throw new Error("trace requires --object or --crate");
+    }
+    return trace(path, sources, book, id(object, "object"));
   }
   if (action === "read") {
     const file = resolve(take(args, "--report"));

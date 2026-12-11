@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { open, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fields, id, list, natural, order, unique } from "../catalog/schema.js";
-import { BookIntake, type Book, type IntakeFault } from "./book.js";
+import { BookIntake, type Book, type IntakeFault, type RecoveredBook } from "./book.js";
 import { FrameReader, hash, type Span } from "./frame.js";
 
 const maxInput = 8 * 1024 * 1024;
@@ -88,7 +88,7 @@ async function readStream(directory: string, entry: StreamFile, width: number) {
     reader.finish();
     intake.finish();
     return { stamp: { source: entry.source, size, digest: digest.digest("hex") },
-      books: intake.books, faults: intake.faults };
+      books: intake.books, faults: intake.faults, recovered: intake.recovered };
   } finally {
     await file.close();
   }
@@ -101,6 +101,7 @@ export async function collectBooks(file: string, width: number) {
   const { directory, entries } = await inventory(file);
   const books: Book[] = [];
   const faults: IntakeFault[] = [];
+  const recovered: RecoveredBook[] = [];
   const stamps: FileStamp[] = [];
   const files = new Set<string>();
   for (const entry of entries) {
@@ -112,9 +113,10 @@ export async function collectBooks(file: string, width: number) {
     const result = await readStream(directory, entry, width);
     books.push(...result.books);
     faults.push(...result.faults);
+    recovered.push(...result.recovered);
     stamps.push(result.stamp);
   }
-  return { books, faults, stamps };
+  return { books, faults, recovered, stamps };
 }
 
 export async function evidence(file: string, stamp: FileStamp, span: Span) {

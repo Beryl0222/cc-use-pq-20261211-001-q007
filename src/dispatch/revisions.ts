@@ -10,6 +10,9 @@ function compact(item: Record) {
     state: item.state,
     objectStates: item.items.map(row => [row.object, row.state, row.observedMass ?? null]),
     crateStates: item.crates.map(row => [row.crate, row.inspection.state, row.inspection.witness]),
+    scopeStates: item.crates.map(row => [row.crate, row.scopeProof ?? null, row.ordinals ?? null,
+      row.recovered === true]),
+    stage: item.partial ? [item.partial.readyCrates, item.partial.pendingCrates, item.partial.reasons] : null,
   };
 }
 
@@ -46,6 +49,10 @@ export async function compareHandoffs(before: string, after: string) {
     }
     if (canonical(prior.findings.crateStates) !== canonical(detail.findings.crateStates)) {
       changed.push("warehouse_checks");
+    }
+    if (canonical(prior.findings.scopeStates) !== canonical(detail.findings.scopeStates) ||
+        canonical(prior.findings.stage) !== canonical(detail.findings.stage)) {
+      changed.push("crate_scopes");
     }
     if (canonical(prior.scheduled) !== canonical(detail.scheduled)) {
       changed.push("calendar");

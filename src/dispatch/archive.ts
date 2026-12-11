@@ -25,13 +25,15 @@ export async function preview(input: Inputs, cutoff: number) {
     readJson(input.catalog), readJson(input.receipts), readJson(input.plan), collectBooks(input.inventory, input.width),
   ]);
   const scope = catalog(catalogInput);
-  const findings = inspect(scope, source.books, new ReceiptIndex(receipts(receiptInput), cutoff), cutoff, source.faults);
+  const findings = inspect(scope, source.books, new ReceiptIndex(receipts(receiptInput), cutoff), cutoff,
+    source.faults, source.recovered);
   return { format: "loan-handoff/1", edition: scope.edition, cutoff,
     inputs: { catalog: digest(catalogInput), receipts: digest(receiptInput), plan: digest(planInput) },
     streams: source.stamps, ...findings, schedule: receivingPlan(planInput, scope, findings.checked, cutoff) };
 }
 
 type Report = Awaited<ReturnType<typeof preview>>;
+export type HandoffReport = Report;
 interface Envelope {
   report: Report;
   checksum: string;
@@ -64,7 +66,7 @@ export async function archived(file: string): Promise<Envelope> {
   const value = fields(await readJson(file), ["report", "checksum"], "archived envelope");
   const checksum = sha(value.checksum, "report checksum");
   const report = fields(value.report, ["format", "edition", "cutoff", "inputs", "streams", "checked",
-    "other", "faults", "schedule"], "archived report");
+    "other", "faults", "recovered", "schedule"], "archived report");
   if (report.format !== "loan-handoff/1" || digest(report) !== checksum ||
       !Array.isArray(report.streams) || !Array.isArray(report.checked) || !Array.isArray(report.schedule)) {
     throw new Error("archive payload or checksum does not match");
@@ -94,4 +96,19 @@ export async function trace(file: string, inventory: string, book: string, objec
   }
   return { book, object, finding: item.state, span: item.span,
     originalBase64: await evidence(inventory, stamp, item.span) };
+}
+
+export async function traceScope(file: string, inventory: string, book: string, crate: string) {
+  const { report } = await archived(file);
+  const scope = report.recovered
+    ?.find(row => row.book === book)?.scopes.find(row => row.crate === crate);
+  if (!scope) {
+    throw new Error("report has no recovered crate scope");
+  }
+  const stamp = report.streams.find(row => row.source === scope.span.source);
+  if (!stamp) {
+    throw new Error("report has no source stamp");
+  }
+  return { book, crate, proof: scope.proof, ordinalFrom: scope.ordinalFrom, ordinalTo: scope.ordinalTo,
+    span: scope.span, originalBase64: await evidence(inventory, stamp, scope.span) };
 }

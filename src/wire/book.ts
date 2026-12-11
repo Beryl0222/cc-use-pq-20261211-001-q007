@@ -37,6 +37,36 @@ export interface Book extends Header {
   proof: string;
 }
 
+/**
+ * A contiguous run of ordinal-checked pieces that all belong to one crate and
+ * survived a damaged or unverified count page. Its proof is the same chained
+ * SHA-256 as a book closure, but covers only that crate's original frames, so
+ * an independent crate sealing certificate can corroborate the scope alone.
+ */
+export interface RecoveredScope {
+  crate: string;
+  ordinalFrom: number;
+  ordinalTo: number;
+  proof: string;
+  span: Span;
+  pieces: FiledPiece[];
+}
+
+/**
+ * A volume that never produced a verified Book (broken count page, bad digest,
+ * missing close or a wire fault that invalidated the open). The collected
+ * piece frames remain available as crate scopes for staged verification; this
+ * is never promoted to a full collected book.
+ */
+export interface RecoveredBook extends Header {
+  openSpan: Span;
+  span: Span;
+  reason: string;
+  faultSpans: Span[];
+  scopes: RecoveredScope[];
+  pieces: FiledPiece[];
+}
+
 export interface IntakeFault {
   span: Span;
   reason: string;
@@ -82,12 +112,42 @@ interface Receiving {
   pieces: FiledPiece[];
   objects: Set<string>;
   valid: boolean;
+  faultSpans: Span[];
+}
+
+/** Partition an ordinal-contiguous piece sequence into maximal same-crate runs. */
+export function crateScopes(pieces: readonly FiledPiece[], source: string): RecoveredScope[] {
+  const scopes: RecoveredScope[] = [];
+  let run: FiledPiece[] = [];
+  const flush = () => {
+    if (run.length === 0) {
+      return;
+    }
+    scopes.push({
+      crate: run[0].crate,
+      ordinalFrom: run[0].number,
+      ordinalTo: run[run.length - 1].number,
+      proof: contents(run.map(piece => piece.digest)),
+      span: { source, start: run[0].span.start, end: run[run.length - 1].span.end },
+      pieces: [...run],
+    });
+    run = [];
+  };
+  for (const piece of pieces) {
+    if (run.length > 0 && (piece.crate !== run[0].crate || piece.number !== run[run.length - 1].number + 1)) {
+      flush();
+    }
+    run.push(piece);
+  }
+  flush();
+  return scopes;
 }
 
 export class BookIntake {
   private current?: Receiving;
   readonly books: Book[] = [];
   readonly faults: IntakeFault[] = [];
+  readonly recovered: RecoveredBook[] = [];
 
   receive(item: WireItem) {
     if (item.kind === "fault") {
@@ -104,9 +164,10 @@ export class BookIntake {
     if (record.type === "open") {
       if (this.current) {
         this.reject(this.current.span, "new book before prior close");
+        this.emitRecovered(this.current, "new book before prior close");
       }
       this.current = {
-        header: record, span: item.span, pieces: [], objects: new Set(), valid: true,
+        header: record, span: item.span, pieces: [], objects: new Set(), valid: true, faultSpans: [],
       };
     } else if (!this.current) {
       this.reject(item.span, "record outside a book");
@@ -129,6 +190,7 @@ export class BookIntake {
   finish() {
     if (this.current) {
       this.reject(this.current.span, "book has no valid close");
+      this.emitRecovered(this.current, "book has no valid close");
       this.current = undefined;
     }
   }
@@ -137,7 +199,26 @@ export class BookIntake {
     this.faults.push({ span, reason });
     if (this.current) {
       this.current.valid = false;
+      this.current.faultSpans.push(span);
     }
+  }
+
+  private emitRecovered(current: Receiving, reason: string) {
+    // A volume without any ordinal-checked pieces is just a stray open: it is
+    // already reported as a fault and must not become a partial handoff.
+    if (current.pieces.length === 0) {
+      return;
+    }
+    const last = current.pieces[current.pieces.length - 1];
+    this.recovered.push({
+      ...current.header,
+      openSpan: { ...current.span },
+      span: { source: current.span.source, start: current.span.start, end: last.span.end },
+      reason,
+      faultSpans: [...current.faultSpans],
+      scopes: crateScopes(current.pieces, current.span.source),
+      pieces: current.pieces,
+    });
   }
 
   private close(record: Seal, span: Span) {
@@ -148,6 +229,7 @@ export class BookIntake {
         span: { ...current.span, end: span.end }, proof });
     } else {
       this.reject(span, "book count or digest not verified");
+      this.emitRecovered(current, "book count or digest not verified");
     }
     this.current = undefined;
   }
